@@ -1,0 +1,1081 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D PCD Viewer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Import Map to resolve bare module specifiers -->
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.module.js",
+            "three/examples/jsm/controls/OrbitControls.js": "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/jsm/controls/OrbitControls.js",
+            "three/examples/jsm/loaders/PCDLoader.js": "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/jsm/loaders/PCDLoader.js"
+        }
+    }
+    </script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1a1a1a;
+            color: #e0e0e0;
+            overflow: hidden;
+            margin: 0;
+            padding: 0;
+        }
+        #canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+        #control-panel {
+            position: absolute;
+            top: 1rem;
+            left: 1rem;
+            width: 320px;
+            max-height: calc(100vh - 2rem);
+            overflow-y: auto;
+            background-color: rgba(40, 40, 40, 0.9);
+            border-radius: 0.5rem;
+            padding: 1rem;
+            z-index: 10;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        .control-button {
+            width: 100%;
+            padding: 0.5rem;
+            font-size: 0.875rem;
+            font-weight: 500;
+            background-color: #4a4a4a;
+            color: white;
+            border: none;
+            border-radius: 0.375rem;
+            cursor: pointer;
+            transition: background-color 0.2s;
+        }
+        .control-button:hover {
+            background-color: #5a5a5a;
+        }
+        .control-button:disabled {
+            background-color: #3a3a3a;
+            color: #7a7a7a;
+            cursor: not-allowed;
+        }
+        input[type="range"] {
+            -webkit-appearance: none;
+            width: 100%;
+            height: 6px;
+            background: #4a4a4a;
+            border-radius: 3px;
+            outline: none;
+            opacity: 0.7;
+            transition: opacity .2s;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 16px;
+            height: 16px;
+            background: #0ea5e9;
+            border-radius: 50%;
+            cursor: pointer;
+        }
+        input[type="range"]::-moz-range-thumb {
+            width: 16px;
+            height: 16px;
+            background: #0ea5e9;
+            border-radius: 50%;
+            cursor: pointer;
+        }
+        /* Custom scrollbar */
+        #control-panel::-webkit-scrollbar {
+            width: 8px;
+        }
+        #control-panel::-webkit-scrollbar-track {
+            background: rgba(0, 0, 0, 0.1);
+            border-radius: 4px;
+        }
+        #control-panel::-webkit-scrollbar-thumb {
+            background: #5a5a5a;
+            border-radius: 4px;
+        }
+        #control-panel::-webkit-scrollbar-thumb:hover {
+            background: #6a6a6a;
+        }
+        .collapsible-content {
+            max-height: 0;
+            overflow: hidden;
+            transition: max-height 0.3s ease-out;
+        }
+        .collapsible-toggle:checked + .collapsible-content {
+            max-height: 500px; /* Adjust as needed */
+        }
+        
+        /* Loading Spinner */
+        #loading-message {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+        }
+        .spinner {
+            width: 1rem;
+            height: 1rem;
+            border: 2px solid #5a5a5a;
+            border-top-color: #e0e0e0;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        /* Color Legend */
+        #color-legend {
+            position: absolute;
+            bottom: 1rem;
+            left: 1rem;
+            width: 200px;
+            background-color: rgba(40, 40, 40, 0.9);
+            border-radius: 0.5rem;
+            padding: 0.75rem;
+            z-index: 10;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        #legend-gradient {
+            width: 100%;
+            height: 20px;
+            border-radius: 0.25rem;
+            /* The gradient will be set by JS */
+        }
+
+    </style>
+</head>
+<body>
+    <!-- 3D Canvas Container -->
+    <div id="canvas-container"></div>
+
+    <!-- Color Legend -->
+    <div id="color-legend" class="hidden">
+        <h3 id="legend-title" class="text-sm font-semibold mb-1">Legend</h3>
+        <div id="legend-gradient" class="mb-1"></div>
+        <div class="flex justify-between text-xs">
+            <span id="legend-min">Min</span>
+            <span id="legend-max">Max</span>
+        </div>
+    </div>
+
+    <!-- Control Panel -->
+    <div id="control-panel">
+        <h1 class="text-xl font-bold mb-4">PCD Viewer</h1>
+
+        <!-- File Loader -->
+        <div>
+            <label for="file-input" class="control-button bg-blue-600 hover:bg-blue-700 block text-center cursor-pointer">
+                Load PCD File
+            </label>
+            <input type="file" id="file-input" class="hidden" accept=".pcd">
+            <div id="loading-message" class="mt-2 text-sm text-gray-400 hidden">
+                <div class="spinner"></div>
+                <span>Loading...</span>
+            </div>
+        </div>
+
+        <!-- Camera Controls - Hidden by default -->
+        <div id="camera-controls" class="mt-4 hidden">
+            <h2 class="text-md font-semibold mb-2">Camera</h2>
+            <div class="grid grid-cols-2 gap-2 mb-2">
+                <button id="view-default" class="control-button">Reset View</button>
+                <button id="view-top" class="control-button">Top (Y)</button>
+                <button id="view-front" class="control-button">Front (Z)</button>
+                <button id="view-side" class="control-button">Side (X)</button>
+            </div>
+            
+            <div class="text-sm space-y-2">
+                <div>
+                    <label for="pan-speed-slider" class="block mb-1">Pan Speed (WASD): <span id="pan-speed-value">0.10</span></label>
+                    <input type="range" id="pan-speed-slider" min="0.01" max="0.5" step="0.01" value="0.10" class="w-full">
+                </div>
+                <div>
+                    <label for="orbit-speed-slider" class="block mb-1">Orbit Speed (WASD): <span id="orbit-speed-value">1.0</span></label>
+                    <input type="range" id="orbit-speed-slider" min="0.1" max="5" step="0.1" value="1.0" class="w-full">
+                </div>
+                <div>
+                    <label for="zoom-speed-slider" class="block mb-1">Zoom Speed (Q/E): <span id="zoom-speed-value">0.10</span></label>
+                    <input type="range" id="zoom-speed-slider" min="0.01" max="0.5" step="0.01" value="0.10" class="w-full">
+                </div>
+            </div>
+        </div>
+        
+        <!-- Control Mode Toggle - Hidden by default -->
+        <div id="control-mode-toggle" class="mt-4 hidden">
+             <div class="flex items-center justify-between p-2 bg-gray-900 rounded-lg">
+                <span class="text-sm font-medium">WASD Mode:</span>
+                <div class="flex items-center space-x-2">
+                    <label for="mode-pan" class="text-sm cursor-pointer">Pan</label>
+                    <input type="radio" id="mode-pan" name="control-mode" value="pan" class="hidden peer" checked>
+                    
+                    <label class="relative w-12 h-6 bg-gray-700 rounded-full cursor-pointer peer-checked:bg-blue-600 transition-colors" for="mode-orbit-label">
+                        <span class="absolute left-1 top-1 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-6"></span>
+                    </label>
+                    
+                    <input type="radio" id="mode-orbit" name="control-mode" value="orbit" class="hidden peer">
+                    <label for="mode-orbit" class="text-sm cursor-pointer peer-checked:text-blue-400" id="mode-orbit-label">Orbit</label>
+                </div>
+            </div>
+        </div>
+
+        <!-- Transform Controls - Hidden by default -->
+        <div id="transform-controls" class="mt-4 hidden">
+            <h2 class="text-md font-semibold mb-2">Transform (RPY)</h2>
+            <div class="text-sm space-y-2">
+                <div>
+                    <label for="roll-slider" class="block mb-1">Roll (X): <span id="roll-value">0°</span></label>
+                    <input type="range" id="roll-slider" min="-180" max="180" step="1" value="0" class="w-full">
+                </div>
+                <div>
+                    <label for="pitch-slider" class="block mb-1">Pitch (Y): <span id="pitch-value">0°</span></label>
+                    <input type="range" id="pitch-slider" min="-180" max="180" step="1" value="0" class="w-full">
+                </div>
+                <div>
+                    <label for="yaw-slider" class="block mb-1">Yaw (Z): <span id="yaw-value">0°</span></label>
+                    <input type="range" id="yaw-slider" min="-180" max="180" step="1" value="0" class="w-full">
+                </div>
+            </div>
+        </div>
+
+        <!-- Color Controls - Hidden by default -->
+        <div id="color-controls" class="mt-4 hidden">
+            <h2 class="text-md font-semibold mb-2">Color Mode</h2>
+            <div class="grid grid-cols-2 gap-2 text-sm">
+                <div>
+                    <input type="radio" id="color-default" name="color-mode" value="default" class="mr-1" checked>
+                    <label for="color-default">Default</label>
+                </div>
+                <div>
+                    <input type="radio" id="color-white" name="color-mode" value="white" class="mr-1">
+                    <label for="color-white">Solid White</label>
+                </div>
+                <div>
+                    <input type="radio" id="color-x" name="color-mode" value="x" class="mr-1">
+                    <label for="color-x">X-Axis</label>
+                </div>
+                <div>
+                    <input type="radio" id="color-y" name="color-mode" value="y" class="mr-1">
+                    <label for="color-y">Y-Axis</label>
+                </div>
+                <div>
+                    <input type="radio" id="color-z" name="color-mode" value="z" class="mr-1">
+                    <label for="color-z">Z-Axis</label>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Appearance Controls - Hidden by default -->
+        <div id="appearance-controls" class="mt-4 hidden">
+            <h2 class="text-md font-semibold mb-2">Appearance</h2>
+            <div class="text-sm space-y-2">
+                <div>
+                    <label for="point-size-slider" class="block mb-1">Point Size: <span id="point-size-value">0.05</span></label>
+                    <input type="range" id="point-size-slider" min="0.01" max="0.5" step="0.01" value="0.05" class="w-full">
+                </div>
+            </div>
+        </div>
+
+        <!-- RANSAC Controls -->
+        <div id="processing-controls" class="mt-4 hidden">
+            <h2 class="text-md font-semibold mb-2">Processing</h2>
+            
+            <!-- RANSAC Buttons -->
+            <div class="grid grid-cols-2 gap-2 mb-2">
+                <button id="ransac-run-btn" class="control-button bg-blue-600 hover:bg-blue-700">Run RANSAC</button>
+                <button id="ransac-reset-btn" class="control-button">Reset Points</button>
+            </div>
+
+            <!-- RANSAC Threshold Slider -->
+            <div class="mb-2">
+                <label for="ransac-threshold-slider" class="text-sm">Threshold: <span id="ransac-threshold-value">0.05</span></label>
+                <input type="range" id="ransac-threshold-slider" min="0.01" max="1" step="0.01" value="0.05">
+            </div>
+            
+            <!-- RANSAC Iterations Slider -->
+            <div class="mb-2">
+                <label for="ransac-iterations-slider" class="text-sm">Iterations: <span id="ransac-iterations-value">50</span></label>
+                <input type="range" id="ransac-iterations-slider" min="10" max="500" step="10" value="50">
+            </div>
+
+            <div id="ransac-message" class="mt-2 text-sm text-gray-400 hidden">Processing...</div>
+        </div>
+
+        <!-- Instructions -->
+        <div class="mt-6">
+            <input type="checkbox" id="instructions-toggle" class="hidden collapsible-toggle">
+            <label for="instructions-toggle" class="text-md font-semibold cursor-pointer flex justify-between items-center">
+                Control Instructions
+                <span class="text-sm text-gray-400">►</span>
+            </label>
+            <div class="collapsible-content mt-2 text-sm text-gray-300 space-y-1">
+                <p><strong>Left Click + Drag:</strong> Orbit</p>
+                <p><strong>Right Click + Drag:</strong> Pan</p>
+                <p><strong>Mouse Wheel:</strong> Zoom</p>
+                <p><strong>WASD Keys:</strong> Pan or Orbit</p>
+                <p><strong>Q / E Keys:</strong> Zoom In / Out</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- three.js scripts -->
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+        import { PCDLoader } from 'three/examples/jsm/loaders/PCDLoader.js';
+
+        // --- Global Variables ---
+        let scene, camera, renderer, controls;
+        let currentPointCloud = null;
+        let originalGeometryData = null; // Store for RANSAC
+        let currentFilteredIndices = null; // Store for iterative RANSAC
+        let defaultCameraDistance = 5; // Default distance before loading
+        
+        // Keyboard movement state
+        const keys = {};
+        let panSpeed = 0.1;
+        let orbitSpeed = 1.0;
+        let zoomSpeed = 0.1;
+        
+        // DOM Elements
+        const canvasContainer = document.getElementById('canvas-container');
+        const loadingMessage = document.getElementById('loading-message');
+        const fileInput = document.getElementById('file-input');
+        
+        // Control Sections
+        const cameraControlsDiv = document.getElementById('camera-controls');
+        const controlModeToggle = document.getElementById('control-mode-toggle');
+        const transformControlsDiv = document.getElementById('transform-controls');
+        const colorControlsDiv = document.getElementById('color-controls');
+        const appearanceControlsDiv = document.getElementById('appearance-controls');
+
+        // Camera Buttons
+        const viewDefaultBtn = document.getElementById('view-default');
+        const viewTopBtn = document.getElementById('view-top');
+        const viewFrontBtn = document.getElementById('view-front');
+        const viewSideBtn = document.getElementById('view-side');
+
+        // Speed Sliders
+        const panSpeedSlider = document.getElementById('pan-speed-slider');
+        const panSpeedValue = document.getElementById('pan-speed-value');
+        const orbitSpeedSlider = document.getElementById('orbit-speed-slider');
+        const orbitSpeedValue = document.getElementById('orbit-speed-value');
+        const zoomSpeedSlider = document.getElementById('zoom-speed-slider');
+        const zoomSpeedValue = document.getElementById('zoom-speed-value');
+
+        // Transform (RPY) Sliders
+        const rollSlider = document.getElementById('roll-slider');
+        const rollValue = document.getElementById('roll-value');
+        const pitchSlider = document.getElementById('pitch-slider');
+        const pitchValue = document.getElementById('pitch-value');
+        const yawSlider = document.getElementById('yaw-slider');
+        const yawValue = document.getElementById('yaw-value');
+
+        // Color Mode Radios
+        const colorRadios = document.querySelectorAll('input[name="color-mode"]');
+        const colorLegend = document.getElementById('color-legend');
+        const legendTitle = document.getElementById('legend-title');
+        const legendGradient = document.getElementById('legend-gradient');
+        const legendMin = document.getElementById('legend-min');
+        const legendMax = document.getElementById('legend-max');
+
+        // Appearance Sliders
+        const pointSizeSlider = document.getElementById('point-size-slider');
+        const pointSizeValue = document.getElementById('point-size-value');
+
+        // RANSAC controls
+        const processingControlsDiv = document.getElementById('processing-controls');
+        const ransacRunBtn = document.getElementById('ransac-run-btn');
+        const ransacResetBtn = document.getElementById('ransac-reset-btn');
+        const ransacThresholdSlider = document.getElementById('ransac-threshold-slider');
+        const ransacThresholdValue = document.getElementById('ransac-threshold-value');
+        const ransacIterationsSlider = document.getElementById('ransac-iterations-slider');
+        const ransacIterationsValue = document.getElementById('ransac-iterations-value');
+        const ransacMessage = document.getElementById('ransac-message');
+
+
+        // --- Initialization ---
+        init();
+        animate();
+
+        function init() {
+            // Scene
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x1a1a1a);
+
+            // Camera
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.z = defaultCameraDistance;
+            camera.position.y = defaultCameraDistance * 0.5;
+            camera.lookAt(scene.position);
+
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            canvasContainer.appendChild(renderer.domElement);
+
+            // Controls
+            controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.1;
+            controls.screenSpacePanning = true;
+
+            // Lights
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+            scene.add(ambientLight);
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.5);
+            directionalLight.position.set(1, 1, 1);
+            scene.add(directionalLight);
+
+            // Grid Helper
+            const gridHelper = new THREE.GridHelper(10, 10, 0x444444, 0x444444);
+            scene.add(gridHelper);
+
+            // --- Event Listeners ---
+            window.addEventListener('resize', onWindowResize);
+            fileInput.addEventListener('change', onFileSelected);
+
+            // Camera Buttons
+            viewDefaultBtn.addEventListener('click', () => setCameraView('default'));
+            viewTopBtn.addEventListener('click', () => setCameraView('top'));
+            viewFrontBtn.addEventListener('click', () => setCameraView('front'));
+            viewSideBtn.addEventListener('click', () => setCameraView('side'));
+            
+            // Speed Sliders
+            panSpeedSlider.addEventListener('input', () => {
+                panSpeed = parseFloat(panSpeedSlider.value);
+                panSpeedValue.textContent = panSpeed.toFixed(2);
+            });
+            orbitSpeedSlider.addEventListener('input', () => {
+                orbitSpeed = parseFloat(orbitSpeedSlider.value);
+                orbitSpeedValue.textContent = orbitSpeed.toFixed(1);
+            });
+            zoomSpeedSlider.addEventListener('input', () => {
+                zoomSpeed = parseFloat(zoomSpeedSlider.value);
+                zoomSpeedValue.textContent = zoomSpeed.toFixed(2);
+            });
+
+            // RPY Sliders
+            rollSlider.addEventListener('input', () => {
+                rollValue.textContent = `${rollSlider.value}°`;
+                updatePointCloudTransform();
+            });
+            pitchSlider.addEventListener('input', () => {
+                pitchValue.textContent = `${pitchSlider.value}°`;
+                updatePointCloudTransform();
+            });
+            yawSlider.addEventListener('input', () => {
+                yawValue.textContent = `${yawSlider.value}°`;
+                updatePointCloudTransform();
+            });
+
+            // Color Radios
+            colorRadios.forEach(radio => {
+                radio.addEventListener('change', updatePointCloudColor);
+            });
+            
+            // Appearance Sliders
+            pointSizeSlider.addEventListener('input', () => {
+                pointSizeValue.textContent = parseFloat(pointSizeSlider.value).toFixed(2);
+                updatePointSize();
+            });
+
+            // RANSAC Listeners
+            ransacRunBtn.addEventListener('click', onRunRansac);
+            ransacResetBtn.addEventListener('click', onResetPoints);
+
+            ransacThresholdSlider.addEventListener('input', () => {
+                ransacThresholdValue.textContent = parseFloat(ransacThresholdSlider.value).toFixed(2);
+            });
+            ransacIterationsSlider.addEventListener('input', () => {
+                ransacIterationsValue.textContent = ransacIterationsSlider.value;
+            });
+
+            // Keyboard Listeners
+            document.addEventListener('keydown', (e) => (keys[e.key.toLowerCase()] = true));
+            document.addEventListener('keyup', (e) => (keys[e.key.toLowerCase()] = false));
+
+            // Hide controls until file is loaded
+            resetUIControls();
+            cameraControlsDiv.classList.add('hidden');
+            controlModeToggle.classList.add('hidden');
+            transformControlsDiv.classList.add('hidden');
+            colorControlsDiv.classList.add('hidden');
+            appearanceControlsDiv.classList.add('hidden');
+            processingControlsDiv.classList.add('hidden');
+        }
+
+        function onFileSelected(event) {
+            const file = event.target.files[0];
+            if (!file) {
+                return;
+            }
+
+            loadingMessage.classList.remove('hidden');
+            loadingMessage.innerHTML = `<div class="spinner"></div><span>Loading ${file.name}...</span>`;
+
+            const reader = new FileReader();
+            reader.onload = function (e) {
+                try {
+                    const loader = new PCDLoader();
+                    // *** FIX: Pass the filename to the loader ***
+                    const points = loader.parse(e.target.result, file.name); // Parsing happens here
+                    loadPCD(points, file.name); // Pass the 'points' object
+                } catch (error) {
+                    console.error("Error parsing PCD file:", error);
+                    // This error often means a bad header or missing 'DATA' line
+                    if (error.message && error.message.includes("undefined") && error.message.includes("split")) {
+                         loadingMessage.textContent = `Error: Invalid PCD header. Is this a valid PCD file?`;
+                    } else {
+                        loadingMessage.textContent = `Error parsing file: ${error.message}`;
+                    }
+                }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        // This function now correctly expects the parsed 'points' object
+        function loadPCD(points, filename) {
+            // 1. Clear previous point cloud
+            if (currentPointCloud) {
+                scene.remove(currentPointCloud);
+                currentPointCloud.geometry.dispose();
+                currentPointCloud.material.dispose();
+                currentPointCloud = null;
+                originalGeometryData = null;
+                currentFilteredIndices = null;
+            }
+
+            // 2. Set up new geometry
+            const geometry = points.geometry;
+            geometry.computeBoundingBox();
+            const center = geometry.boundingBox.getCenter(new THREE.Vector3());
+            geometry.translate(-center.x, -center.y, -center.z); // Center the cloud
+
+            // Store original data
+            originalGeometryData = {
+                positions: geometry.attributes.position.clone(),
+                colors: geometry.attributes.color ? geometry.attributes.color.clone() : null,
+                boundingBox: geometry.boundingBox.clone(),
+                center: center.clone()
+            };
+
+            // 3. Set up material
+            // *** FIX: Use the current slider value, not a hard-coded 0.05 ***
+            const material = new THREE.PointsMaterial({
+                size: parseFloat(pointSizeSlider.value) || 0.05, 
+                vertexColors: points.material.vertexColors
+            });
+            
+            if (!points.material.vertexColors) {
+                 material.color.set(0xffffff); // Default to white
+            }
+
+            // 4. Create point cloud object
+            currentPointCloud = new THREE.Points(geometry, material);
+            currentPointCloud.name = filename;
+            scene.add(currentPointCloud);
+
+            // 5. Fit camera to new object
+            const box = new THREE.Box3().setFromObject(currentPointCloud);
+            const size = box.getSize(new THREE.Vector3()).length();
+            defaultCameraDistance = size * 1.5; // Set new default distance
+            
+            setCameraView('default'); // Reset camera to default view
+            controls.target.copy(currentPointCloud.position);
+            controls.update();
+
+            // 6. Reset and show UI elements
+            resetUIControls();
+            
+            loadingMessage.classList.add('hidden');
+            cameraControlsDiv.classList.remove('hidden');
+            controlModeToggle.classList.remove('hidden');
+            transformControlsDiv.classList.remove('hidden');
+            colorControlsDiv.classList.remove('hidden');
+            appearanceControlsDiv.classList.remove('hidden');
+            processingControlsDiv.classList.remove('hidden');
+        }
+
+        function resetUIControls() {
+            // Reset transforms
+            rollSlider.value = 0;
+            pitchSlider.value = 0;
+            yawSlider.value = 0;
+            rollValue.textContent = '0°';
+            pitchValue.textContent = '0°';
+            yawValue.textContent = '0°';
+
+            // Reset appearance
+            // Note: We don't reset the slider value itself, just in case
+            // the user wants to keep it for the next file.
+            // pointSizeSlider.value = 0.05; 
+            // pointSizeValue.textContent = '0.05';
+
+            // Reset color
+            document.getElementById('color-default').checked = true;
+
+            // Reset RANSAC
+            ransacThresholdSlider.value = 0.05;
+            ransacThresholdValue.textContent = '0.05';
+            ransacIterationsSlider.value = 50;
+            ransacIterationsValue.textContent = "50";
+            ransacMessage.classList.add('hidden');
+            colorLegend.classList.add('hidden'); // Hide legend on reset
+            
+            // Reset speeds
+            panSpeedSlider.value = 0.10;
+            panSpeedValue.textContent = '0.10';
+            orbitSpeedSlider.value = 1.0;
+            orbitSpeedValue.textContent = '1.0';
+            zoomSpeedSlider.value = 0.10;
+            zoomSpeedValue.textContent = '0.10';
+            panSpeed = 0.1;
+            orbitSpeed = 1.0;
+            zoomSpeed = 0.1;
+
+            // Reset control mode
+            document.getElementById('mode-pan').checked = true;
+        }
+
+        function updatePointCloudTransform() {
+            if (!currentPointCloud) return;
+            const roll = THREE.MathUtils.degToRad(rollSlider.value);
+            const pitch = THREE.MathUtils.degToRad(pitchSlider.value);
+            const yaw = THREE.MathUtils.degToRad(yawSlider.value);
+            
+            // Use Euler angles in YXZ order for intuitive RPY
+            currentPointCloud.rotation.set(roll, pitch, yaw, 'YXZ');
+        }
+        
+        function updatePointSize() {
+            if (!currentPointCloud) return;
+            const newSize = parseFloat(pointSizeSlider.value);
+            currentPointCloud.material.size = newSize;
+        }
+        
+        function updatePointCloudColor() {
+            if (!currentPointCloud) return;
+            
+            const mode = document.querySelector('input[name="color-mode"]:checked').value;
+            const geometry = currentPointCloud.geometry;
+            const material = currentPointCloud.material;
+
+            const { positions, colors: originalColors, boundingBox } = originalGeometryData;
+            
+            if (mode === 'default') {
+                // We need to check if we're filtered or not
+                const currentPositions = geometry.getAttribute('position');
+                if (currentFilteredIndices === null) {
+                    // Not filtered, use original colors
+                    if (originalColors) {
+                        geometry.setAttribute('color', originalColors.clone());
+                        material.vertexColors = true;
+                    } else {
+                        geometry.deleteAttribute('color');
+                        material.vertexColors = false;
+                        material.color.set(0xffffff);
+                    }
+                } else {
+                    // Filtered, must rebuild colors from original
+                    if (originalColors) {
+                        const newCount = currentFilteredIndices.length;
+                        const newColors = new Float32Array(newCount * 3);
+                        const c = new THREE.Color();
+                        for (let i = 0; i < newCount; i++) {
+                            c.fromBufferAttribute(originalColors, currentFilteredIndices[i]);
+                            c.toArray(newColors, i * 3);
+                        }
+                        geometry.setAttribute('color', new THREE.BufferAttribute(newColors, 3));
+                        material.vertexColors = true;
+                    } else {
+                        geometry.deleteAttribute('color');
+                        material.vertexColors = false;
+                        material.color.set(0xffffff);
+                    }
+                }
+                colorLegend.classList.add('hidden');
+
+            } else if (mode === 'white') {
+                geometry.deleteAttribute('color');
+                material.vertexColors = false;
+                material.color.set(0xffffff);
+                colorLegend.classList.add('hidden');
+            } else {
+                // Axis-based coloring (x, y, or z)
+                // This needs to respect filtering!
+                const axis = mode;
+                const { colorArray, min, max } = generateAxisColors(geometry.getAttribute('position'), axis, boundingBox);
+                geometry.setAttribute('color', new THREE.Float32BufferAttribute(colorArray, 3));
+                material.vertexColors = true;
+                
+                // Update and show legend
+                legendTitle.textContent = `Legend (${axis.toUpperCase()}-Axis)`;
+                legendMin.textContent = min.toFixed(2);
+                legendMax.textContent = max.toFixed(2);
+                // Correct CSS gradient interpolation
+                legendGradient.style.background = `linear-gradient(90deg, 
+                    hsl(0, 100%, 50%), 
+                    hsl(60, 100%, 50%), 
+                    hsl(120, 100%, 50%), 
+                    hsl(180, 100%, 50%), 
+                    hsl(240, 100%, 50%), 
+                    hsl(300, 100%, 50%)
+                ) 0% 0% / auto 100% linear-gradient(to right, 
+                    hsl(0, 100%, 50%), 
+                    hsl(60, 100%, 50%), 
+                    hsl(120, 100%, 50%), 
+                    hsl(180, 100%, 50%), 
+                    hsl(240, 100%, 50%), 
+                    hsl(300, 100%, 50%)
+                )`;
+                legendGradient.style.backgroundBlendMode = 'hsl'; // Force HSL interpolation
+                colorLegend.classList.remove('hidden');
+            }
+            
+            if(geometry.attributes.color) {
+                geometry.attributes.color.needsUpdate = true;
+            }
+            material.needsUpdate = true;
+        }
+
+        // This function now uses the *current* positions, but the *original* bounding box for stable range
+        function generateAxisColors(currentPositions, axis, originalBoundingBox) {
+            const count = currentPositions.count;
+            const colorArray = new Float32Array(count * 3);
+            const color = new THREE.Color();
+            
+            let min, max;
+            if (axis === 'x') {
+                min = originalBoundingBox.min.x;
+                max = originalBoundingBox.max.x;
+            } else if (axis === 'y') {
+                min = originalBoundingBox.min.y;
+                max = originalBoundingBox.max.y;
+            } else { // z
+                min = originalBoundingBox.min.z;
+                max = originalBoundingBox.max.z;
+            }
+
+            const range = (max - min) || 1; // Avoid division by zero
+
+            for (let i = 0; i < count; i++) {
+                let value;
+                if (axis === 'x') value = currentPositions.getX(i) + originalGeometryData.center.x;
+                else if (axis === 'y') value = currentPositions.getY(i) + originalGeometryData.center.y;
+                else value = currentPositions.getZ(i) + originalGeometryData.center.z;
+
+                // De-center the point to get its original coordinate for color mapping
+                const normalized = (value - min) / range;
+                const hue = (1.0 - normalized) * 0.8 * 360; // 0.8 to map red to purple (0 -> 288)
+                
+                color.setHSL(hue / 360, 1.0, 0.5);
+                
+                color.toArray(colorArray, i * 3);
+            }
+            
+            return { colorArray, min, max };
+        }
+
+        function setCameraView(view) {
+            if (!currentPointCloud) {
+                camera.position.set(0, defaultCameraDistance * 0.5, defaultCameraDistance);
+                controls.target.set(0, 0, 0);
+                camera.lookAt(controls.target);
+                controls.update();
+                return;
+            }
+            
+            const distance = defaultCameraDistance;
+            controls.target.copy(currentPointCloud.position);
+
+            switch (view) {
+                case 'top':
+                    camera.position.set(0, distance, 0);
+                    break;
+                case 'front':
+                    camera.position.set(0, 0, distance);
+                    break;
+                case 'side':
+                    camera.position.set(distance, 0, 0);
+                    break;
+                case 'default':
+                default:
+                    camera.position.set(distance * 0.75, distance * 0.5, distance * 0.75);
+                    break;
+            }
+            
+            camera.lookAt(controls.target);
+            controls.update();
+        }
+
+        function handleKeyboardInput() {
+            if (!controls) return;
+            
+            const controlMode = document.querySelector('input[name="control-mode"]:checked').value;
+            
+            if (controlMode === 'pan') {
+                // Manual Pan
+                const panDelta = new THREE.Vector3();
+                
+                const panLeft = new THREE.Vector3();
+                panLeft.setFromMatrixColumn(camera.matrix, 0); // Gets local X axis
+                panLeft.multiplyScalar(-panSpeed);
+
+                const panUp = new THREE.Vector3();
+                panUp.setFromMatrixColumn(camera.matrix, 1); // Gets local Y axis
+                panUp.multiplyScalar(panSpeed);
+                
+                if (keys['w']) panDelta.add(panUp);
+                if (keys['s']) panDelta.sub(panUp);
+                if (keys['a']) panDelta.add(panLeft);
+                if (keys['d']) panDelta.sub(panLeft);
+
+                if (panDelta.lengthSq() > 0) {
+                    camera.position.add(panDelta);
+                    controls.target.add(panDelta);
+                    controls.update();
+                }
+
+            } else { // Orbit Mode
+                // Manual Orbit
+                const orbitScale = orbitSpeed * 0.02; // Scale factor for rotation
+                let phiDelta = 0;
+                let thetaDelta = 0;
+
+                if (keys['w']) phiDelta -= orbitScale;
+                if (keys['s']) phiDelta += orbitScale;
+                if (keys['a']) thetaDelta -= orbitScale;
+                if (keys['d']) thetaDelta += orbitScale;
+
+                if (phiDelta !== 0 || thetaDelta !== 0) {
+                    // This logic is simplified from OrbitControls
+                    const offset = new THREE.Vector3().subVectors(camera.position, controls.target);
+                    let spherical = new THREE.Spherical().setFromVector3(offset);
+                    
+                    spherical.phi += phiDelta;
+                    spherical.theta += thetaDelta;
+
+                    // Clamp phi to avoid flipping
+                    spherical.phi = Math.max(0.01, Math.min(Math.PI - 0.01, spherical.phi));
+                    
+                    offset.setFromSpherical(spherical);
+                    camera.position.copy(controls.target).add(offset);
+                    camera.lookAt(controls.target);
+                    controls.update();
+                }
+            }
+
+            // Zoom
+            const zoomDelta = zoomSpeed;
+            if (keys['q']) {
+                camera.position.lerp(controls.target, zoomDelta);
+                controls.update();
+            }
+            if (keys['e']) {
+                const offset = new THREE.Vector3().subVectors(camera.position, controls.target);
+                offset.multiplyScalar(1.0 + zoomDelta);
+                camera.position.copy(controls.target).add(offset);
+                controls.update();
+            }
+        }
+
+        // --- RANSAC and Point Cloud Filtering Logic ---
+
+        function onRunRansac() {
+            if (!originalGeometryData) return;
+
+            ransacMessage.textContent = "Processing RANSAC...";
+            ransacMessage.classList.remove('hidden');
+
+            // Run in a timeout to allow UI to update
+            setTimeout(() => {
+                const iterations = parseInt(ransacIterationsSlider.value);
+                const threshold = parseFloat(ransacThresholdSlider.value);
+                const { positions } = originalGeometryData;
+
+                // Determine which indices to run RANSAC on
+                // If null, run on all. Otherwise, run on the current filtered set.
+                const indexSubset = (currentFilteredIndices === null) 
+                    ? Array.from({ length: positions.count }, (_, i) => i) 
+                    : currentFilteredIndices;
+
+                if (indexSubset.length < 3) {
+                    ransacMessage.textContent = "Not enough points to find a plane.";
+                    return;
+                }
+
+                const { bestPlane, bestInliers } = runRANSAC(positions, iterations, threshold, indexSubset);
+
+                if (bestInliers.length > 0) {
+                    // Create a set of the inliers for fast lookup
+                    const inlierSet = new Set(bestInliers);
+                    
+                    // The new set of points is the outliers (subset minus inliers)
+                    const newOutlierIndices = indexSubset.filter(idx => !inlierSet.has(idx));
+                    
+                    currentFilteredIndices = newOutlierIndices; // Update the state
+                    rebuildPointCloud(currentFilteredIndices);
+
+                    const removedCount = indexSubset.length - newOutlierIndices.length;
+                    ransacMessage.textContent = `Removed ${removedCount} points. ${newOutlierIndices.length} remaining.`;
+                } else {
+                    ransacMessage.textContent = `No dominant plane found. ${indexSubset.length} points remaining.`;
+                }
+            }, 10); // 10ms delay
+        }
+
+        function onResetPoints() {
+            if (!originalGeometryData) return;
+
+            currentFilteredIndices = null; // Clear the filter state
+            rebuildPointCloud(null); // Pass null to reset to original
+            ransacMessage.textContent = `Points reset to ${originalGeometryData.positions.count}.`;
+            ransacMessage.classList.remove('hidden');
+        }
+
+        /**
+         * Runs the RANSAC algorithm on a subset of points.
+         * @param {THREE.BufferAttribute} positions - The *original* positions attribute.
+         * @param {number} iterations - Number of iterations to run.
+         * @param {number} threshold - Distance threshold for inliers.
+         * @param {number[]} indexSubset - The array of *original* indices to search within.
+         * @returns {{bestPlane: THREE.Plane, bestInliers: number[]}}
+         */
+        function runRANSAC(positions, iterations, threshold, indexSubset) {
+            const numIndices = indexSubset.length;
+            if (numIndices < 3) return { bestPlane: null, bestInliers: [] };
+
+            let bestInliers = [];
+            let bestPlane = null;
+            
+            const p1 = new THREE.Vector3();
+            const p2 = new THREE.Vector3();
+            const p3 = new THREE.Vector3();
+            const plane = new THREE.Plane();
+
+            for (let i = 0; i < iterations; i++) {
+                // 1. Select 3 random points *from the subset*
+                const idx1 = indexSubset[Math.floor(Math.random() * numIndices)];
+                const idx2 = indexSubset[Math.floor(Math.random() * numIndices)];
+                const idx3 = indexSubset[Math.floor(Math.random() * numIndices)];
+                if (idx1 === idx2 || idx1 === idx3 || idx2 === idx3) continue;
+
+                p1.fromBufferAttribute(positions, idx1);
+                p2.fromBufferAttribute(positions, idx2);
+                p3.fromBufferAttribute(positions, idx3);
+
+                // 2. Create a plane from them
+                plane.setFromCoplanarPoints(p1, p2, p3);
+
+                // 3. Count inliers *within the subset*
+                const currentInliers = [];
+                for (const j of indexSubset) {
+                    const point = p1.fromBufferAttribute(positions, j); // Reuse p1 vector
+                    const distance = plane.distanceToPoint(point);
+                    
+                    if (Math.abs(distance) < threshold) {
+                        currentInliers.push(j);
+                    }
+                }
+
+                // 4. Update best model
+                if (currentInliers.length > bestInliers.length) {
+                    bestInliers = currentInliers;
+                    bestPlane = plane.clone();
+                }
+            }
+            
+            return { bestPlane, bestInliers };
+        }
+
+        /**
+         * Rebuilds the point cloud geometry based on a list of indices.
+         * @param {number[] | null} indices - An array of *original* indices to keep.
+         * If null, resets to the full original point cloud.
+         */
+        function rebuildPointCloud(indices) {
+            if (!currentPointCloud || !originalGeometryData) return;
+
+            const geometry = currentPointCloud.geometry;
+            const { positions, colors } = originalGeometryData;
+
+            if (indices === null) {
+                // Reset to original
+                geometry.setAttribute('position', positions.clone());
+                if (colors) {
+                    geometry.setAttribute('color', colors.clone());
+                } else {
+                    geometry.deleteAttribute('color');
+                }
+            } else {
+                // Build new geometry from the filtered indices
+                const newCount = indices.length;
+                const newPositions = new Float32Array(newCount * 3);
+                const newColors = (colors) ? new Float32Array(newCount * 3) : null;
+                
+                const p = new THREE.Vector3();
+                const c = new THREE.Color();
+
+                for (let i = 0; i < newCount; i++) {
+                    const originalIndex = indices[i];
+                    
+                    p.fromBufferAttribute(positions, originalIndex);
+                    p.toArray(newPositions, i * 3);
+
+                    if (newColors) {
+                        c.fromBufferAttribute(colors, originalIndex);
+                        c.toArray(newColors, i * 3);
+                    }
+                }
+
+                geometry.setAttribute('position', new THREE.BufferAttribute(newPositions, 3));
+                if (newColors) {
+                    geometry.setAttribute('color', new THREE.BufferAttribute(newColors, 3));
+                } else {
+                    geometry.deleteAttribute('color');
+                }
+            }
+
+            // Important: We must update the attributes and re-compute the bounding sphere
+            // for controls and frustum culling to work correctly.
+            geometry.attributes.position.needsUpdate = true;
+            if (geometry.attributes.color) {
+                geometry.attributes.color.needsUpdate = true;
+            }
+            geometry.computeBoundingSphere(); // Very important!
+
+            // After filtering, the color mode might be out of sync. Re-apply it.
+            updatePointCloudColor();
+        }
+
+        // --- Render Loop ---
+        function animate() {
+            requestAnimationFrame(animate);
+            handleKeyboardInput();
+            controls.update(); // Required if enableDamping is true
+            renderer.render(scene, camera);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+    </script>
+</body>
+</html>
